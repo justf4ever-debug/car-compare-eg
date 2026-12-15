@@ -482,7 +482,7 @@ input,select,textarea{min-width:0;max-width:100%}
 
 /* ============================================================
    مقارنة العربيات — تطبيق أوفلاين بالكامل. لا يوجد أي اتصال بالشبكة.
-   كل رقم مسجّل معاه مصدره وتاريخه. الرقم اللي مش معلن بيظهر «؟» ومش بيتحسب ضد العربية.
+   كل رقم مسجّل معاه مصدره وتاريخه. الرقم اللي مش معلن بيظهر «؟» وبيتحسب أسوأ حالة في مقياسه.
    ============================================================ */
 const STORE_KEY = "carcompare_eg_v1";
 const APP_TAG = "carcompare-eg";
@@ -591,7 +591,7 @@ const RESALE_WHY = {
 };
 
 /* ================= البيانات المدمجة =================
-   كل رقم هنا من المصدر المذكور مع العربية. اللي مش منشور مسجّل null ومش بيتحسب ضد العربية.
+   كل رقم هنا من المصدر المذكور مع العربية. اللي مش منشور مسجّل null وبيتحسب أسوأ حالة.
    مفيش أي بيانات أسعار في التطبيق: المقارنة مواصفات وفرق مواصفات بس. */
 function seedData(){
   const sunnyBase = ["brakes","esp","immo","fog","ventsRear","radio","speakers4"];
@@ -773,10 +773,17 @@ function libKeyOf(c){
 /* بتضيف اللي مش موجود وبتحدّث الحقائق في اللي موجود، وبتسيب صور المستخدم وتعديلاته زي ما هي */
 function mergeLibrary(trims){
   const existing = {};
-  DB.cars.forEach(c=>{ if(!c.libKey) c.libKey = libKeyOf(c); existing[c.libKey] = c; });
+  /* نسخة المكتبة الحقيقية هي اللي بتتحدّث؛ نسخة المستخدم اللي بنفس المفتاح بتفضل في حالها */
+  DB.cars.forEach(c=>{ if(!c.libKey) c.libKey = libKeyOf(c);
+    const cur = existing[c.libKey];
+    if(!cur || (String(cur.id).indexOf("lib:")!==0 && String(c.id).indexOf("lib:")===0)) existing[c.libKey] = c; });
   let added = 0, refreshed = 0, kept = 0;
+  const incoming = new Set();
+  const supersede = {};
   trims.forEach(t=>{
     const key = t.key || libKeyOf(t);
+    incoming.add(key);
+    if(Array.isArray(t.supersedes)) t.supersedes.forEach(k=>{ supersede[k] = key; });
     const rec = normalizeCar(Object.assign({}, t, {id:"lib:"+key, libKey:key, seed:true, edited:false}));
     const mine = existing[key];
     if(!mine){ DB.cars.push(rec); existing[key] = rec; added++; return; }
@@ -785,7 +792,31 @@ function mergeLibrary(trims){
     Object.assign(mine, rec, {id:mine.id, photos, edited:false});
     refreshed++;
   });
-  return {added, refreshed, kept};
+  /* ترحيل غير مدمّر: بننقل نسخة المكتبة القديمة للأرشيف ونحوّل الاختيار للفئة المصححة،
+     وأي عربية المستخدم لمسها أو ضافها بتفضل زي ما هي. */
+  const moved = {};
+  const keep = [];
+  let archived = 0;
+  DB.cars.forEach(c=>{
+    if(!c.libKey || incoming.has(c.libKey)){ keep.push(c); return; }
+    const libOnly = String(c.id).indexOf("lib:")===0 && c.seed===true && c.edited!==true && !((c.photos||[]).length);
+    if(libOnly && supersede[c.libKey]){
+      moved[c.id] = "lib:" + supersede[c.libKey];
+      DB.archived = (DB.archived||[]).concat([{at:new Date().toISOString(), why:"year-corrected", car:c}]).slice(-200);
+      archived++;
+      return;
+    }
+    c.yearUnverified = true;
+    keep.push(c);
+  });
+  DB.cars = keep;
+  Object.keys(moved).forEach(from=>{
+    UI.selected = UI.selected.map(id=>id===from ? moved[from] : id);
+    if(UI.pairA===from) UI.pairA = moved[from];
+    if(UI.pairB===from) UI.pairB = moved[from];
+  });
+  UI.selected = UI.selected.filter(id=>DB.cars.some(c=>c.id===id));
+  return {added, refreshed, kept, archived, migrated: Object.keys(moved).length};
 }
 
 function libSourceLabel(){
@@ -1031,7 +1062,9 @@ function renderCompare(){
   const sheet = $("#sheet"), empty = $("#cmpEmpty"), pairBox = $("#pairBox"), wrap = $("#sheetWrap");
   const rankEl = $("#cmpRank");
   if(rankEl){
-    rankEl.innerHTML = cars.length>1 ? factsHTML(cars) : "";
+    const unv = cars.filter(c=>c.yearUnverified);
+    rankEl.innerHTML = (cars.length>1 ? factsHTML(cars) : "") +
+      (unv.length ? `<div class="note" style="margin-bottom:10px">سنة الموديل مش متحققة من المصدر في: ${unv.map(c=>esc(carFull(c))).join(" · ")}. العربية معروضة زي ما هي، بس مش من نتايج المكتبة المتحققة.</div>` : "");
   }
   const sk = document.getElementById("symKey");
   if(sk) sk.innerHTML = `${MARK.yes} مذكور في المصدر · ${MARK.via} داخل بند أعلى · ${MARK.alias} الوكيل بيسيمه بكلام تاني · ${MARK.no} الفئة مفيهاش · ${MARK.unk} المصدر ما ذكرهوش`;
@@ -1472,7 +1505,7 @@ function openPicker(){
     <button class="btn ghost" id="pickAdd" style="width:100%;margin-top:10px;min-height:46px">عربية مش في المكتبة؟ ضيفها بإيدك</button>`;
   function draw(){
     const q = (UI.pq||"").trim().toLowerCase();
-    let list = DB.cars.filter(c=>!UI.pyear || c.year===UI.pyear);
+    let list = DB.cars.filter(c=>!c.yearUnverified && (!UI.pyear || c.year===UI.pyear));
     if(q) list = list.filter(c=>searchKeys(c).includes(q));
     const box2 = $("#pickList");
     if(!list.length){
@@ -1916,6 +1949,7 @@ function renderLibInfo(){
       </div>
       <p class="tiny muted" style="margin:0 0 6px">مصدر المكتبة: نفس الموقع اللي فاتح التطبيق (${esc(LIB_URL)}). التطبيق بيجيبها من النت أول ما تفتح، وبيحتفظ بنسخة على جهازك تشتغل أوفلاين. الحالة: ${esc(srcTxt)}.</p>
       <p class="tiny muted" style="margin:0 0 6px">السنوات المغطاة: ${(cnt.years||[]).join(" · ")||"—"}.${(cnt.years||[]).indexOf(2024)<0?" موديلات 2024 لسه مش في المكتبة.":""}</p>
+      ${(()=>{const u=(lib||[]).filter(t=>t.yearUnverified).length; return u?`<p class="tiny muted" style="margin:0 0 6px">${u} فئة سنة موديلها مش متحققة من المصدر ومعلّمة كده، ومش بتظهر في نتايج البحث.</p>`:"";})()}
       ${missing.length?`<p class="tiny muted" style="margin:0">حقول مش منشورة في المصادر وبتفضل «؟»: ${missing.map(esc).join(" · ")}</p>`:""}`;
   }
 }
@@ -1926,7 +1960,7 @@ function renderRequests(){
   const list = reqList();
   box.innerHTML = list.length
     ? list.slice().reverse().map(r=>`<div class="kv" style="margin-bottom:4px"><span>${esc(r.q)}${r.year? " · "+r.year : ""}</span><span class="tiny muted">${esc((r.at||"").slice(0,10))}</span></div>`).join("")
-    : `<p class="tiny muted" style="margin:0">مفيش طلبات لسه. لو دوّرت على موديل مش موجود، اضغط «سجّل الطلب على جهازي» وابعت اسم الموديل والسنة هنا في الشات.</p>`;
+    : `<p class="tiny muted" style="margin:0">مفيش طلبات لسه. لو دوّرت على موديل مش موجود، اضغط «اطلب إضافتها».</p>`;
 }
 
 function renderAll(){
