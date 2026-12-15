@@ -482,7 +482,7 @@ input,select,textarea{min-width:0;max-width:100%}
 
 /* ============================================================
    مقارنة العربيات — تطبيق أوفلاين بالكامل. لا يوجد أي اتصال بالشبكة.
-   كل رقم مسجّل معاه مصدره وتاريخه. الرقم اللي مش معلن بيظهر «؟» وبيتحسب أسوأ حالة في مقياسه.
+   كل رقم مسجّل معاه مصدره وتاريخه. الرقم اللي مش معلن بيظهر «؟» ومش بيتحسب ضد العربية.
    ============================================================ */
 const STORE_KEY = "carcompare_eg_v1";
 const APP_TAG = "carcompare-eg";
@@ -591,7 +591,7 @@ const RESALE_WHY = {
 };
 
 /* ================= البيانات المدمجة =================
-   كل رقم هنا من المصدر المذكور مع العربية. اللي مش منشور مسجّل null وبيتحسب أسوأ حالة.
+   كل رقم هنا من المصدر المذكور مع العربية. اللي مش منشور مسجّل null ومش بيتحسب ضد العربية.
    مفيش أي بيانات أسعار في التطبيق: المقارنة مواصفات وفرق مواصفات بس. */
 function seedData(){
   const sunnyBase = ["brakes","esp","immo","fog","ventsRear","radio","speakers4"];
@@ -801,10 +801,14 @@ function mergeLibrary(trims){
     if(!c.libKey || incoming.has(c.libKey)){ keep.push(c); return; }
     const libOnly = String(c.id).indexOf("lib:")===0 && c.seed===true && c.edited!==true && !((c.photos||[]).length);
     if(libOnly && supersede[c.libKey]){
-      moved[c.id] = "lib:" + supersede[c.libKey];
-      DB.archived = (DB.archived||[]).concat([{at:new Date().toISOString(), why:"year-corrected", car:c}]).slice(-200);
-      archived++;
-      return;
+      const arch = DB.archived || (DB.archived = []);
+      if(arch.length < 400){
+        arch.push({at:new Date().toISOString(), why:"year-corrected", car:c});
+        moved[c.id] = "lib:" + supersede[c.libKey];
+        archived++;
+        return;
+      }
+      /* الأرشيف وصل حدّه: منمسحش حاجة، بنسيب العربية القديمة مكانها ومعلّمة */
     }
     c.yearUnverified = true;
     keep.push(c);
@@ -1960,7 +1964,7 @@ function renderRequests(){
   const list = reqList();
   box.innerHTML = list.length
     ? list.slice().reverse().map(r=>`<div class="kv" style="margin-bottom:4px"><span>${esc(r.q)}${r.year? " · "+r.year : ""}</span><span class="tiny muted">${esc((r.at||"").slice(0,10))}</span></div>`).join("")
-    : `<p class="tiny muted" style="margin:0">مفيش طلبات لسه. لو دوّرت على موديل مش موجود، اضغط «اطلب إضافتها».</p>`;
+    : `<p class="tiny muted" style="margin:0">مفيش طلبات لسه. لو دوّرت على موديل مش موجود، اضغط «سجّل الطلب على جهازي» وابعت اسم الموديل والسنة هنا في الشات.</p>`;
 }
 
 function renderAll(){
