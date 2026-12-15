@@ -348,7 +348,7 @@ input,select,textarea{min-width:0;max-width:100%}
   <div class="logo">م</div>
   <div style="min-width:0">
     <h1>مقارنة العربيات</h1>
-    <p>السوق المصري · كل البيانات على جهازك</p>
+    <p>السوق المصري · مواصفات بتتحدّث من النت</p>
   </div>
   <div class="spacer"></div>
   <button class="iconbtn" id="btnPrint" title="طباعة التقرير / PDF">تقرير</button>
@@ -399,6 +399,8 @@ input,select,textarea{min-width:0;max-width:100%}
       <button class="btn primary" id="btnNew">+ عربية</button>
     </div>
     <div class="row" id="bodyFilters" style="margin-bottom:10px"></div>
+    <div class="row" id="yearFilters" style="margin-bottom:10px"></div>
+    <div class="tiny muted" id="libLine" style="margin:-4px 0 10px"></div>
     <div id="garageList"></div>
   </section>
 
@@ -413,6 +415,13 @@ input,select,textarea{min-width:0;max-width:100%}
 
   <!-- ============ DATA ============ -->
   <section class="view" id="view-data">
+    <div class="card">
+      <h2>مكتبة المواصفات</h2>
+      <div id="libInfo"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btnLibNow">حدّث المكتبة دلوقتي</button>
+      </div>
+    </div>
     <div class="card">
       <h2>مساحة التخزين</h2>
       <div id="storageInfo"></div>
@@ -476,6 +485,10 @@ input,select,textarea{min-width:0;max-width:100%}
 const STORE_KEY = "carcompare_eg_v1";
 const APP_TAG = "carcompare-eg";
 const SEED_V = 2;
+/* مكتبة المواصفات: بتتقرأ من نفس الموقع (نفس الأصل، مفيش CORS) وبتتخزن على الجهاز للاستخدام أوفلاين */
+const LIB_URL = "specs/cars.json";
+const LIB_META_URL = "specs/meta.json";
+const LIB_STORE = "carcompare_eg_lib_v1";
 
 const BODIES = [
   ["sedan","سيدان"],["suv","SUV"],["crossover","كروس أوفر"],["hatch","هاتشباك"],
@@ -667,7 +680,8 @@ function seedData(){
 
 /* ================= الحالة والتخزين ================= */
 let DB = null;
-const UI = {view:"compare", q:"", body:"all", diffOnly:true, mode:"pair", selected:[], pairA:null, pairB:null, closed:[]};
+let LIB = {updated:null, counts:null, trims:[], meta:null, from:"none"};
+const UI = {view:"compare", q:"", body:"all", year:null, diffOnly:true, mode:"pair", selected:[], pairA:null, pairB:null, closed:[]};
 
 function uid(){ return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
 
@@ -729,6 +743,60 @@ function normalizeCar(c){
   o.year = o.year ? Number(o.year) : null;
   if(typeof o.eqComplete !== "boolean") o.eqComplete = (o.eq||[]).length >= 8;
   return o;
+}
+
+/* ================= مكتبة المواصفات (من النت، نفس الأصل) ================= */
+function libSlug(s){ return String(s==null?"":s).toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g,"-").replace(/^-+|-+$/g,""); }
+function libKeyOf(c){
+  return [libSlug(c.brandEn||c.brand), libSlug(c.modelEn||c.model), c.year||"", libSlug(c.trim)].join("-");
+}
+
+/* بتضيف اللي مش موجود وبتحدّث الحقائق في اللي موجود، وبتسيب صور المستخدم وتعديلاته زي ما هي */
+function mergeLibrary(trims){
+  const existing = {};
+  DB.cars.forEach(c=>{ if(!c.libKey) c.libKey = libKeyOf(c); existing[c.libKey] = c; });
+  let added = 0, refreshed = 0, kept = 0;
+  trims.forEach(t=>{
+    const key = t.key || libKeyOf(t);
+    const rec = normalizeCar(Object.assign({}, t, {id:"lib:"+key, libKey:key, seed:true, edited:false}));
+    const mine = existing[key];
+    if(!mine){ DB.cars.push(rec); existing[key] = rec; added++; return; }
+    if(mine.edited){ kept++; return; }
+    const photos = (mine.photos||[]).slice();
+    Object.assign(mine, rec, {id:mine.id, photos, edited:false});
+    refreshed++;
+  });
+  return {added, refreshed, kept};
+}
+
+function libSourceLabel(){
+  if(LIB.from==="net") return "متزامنة مع النت";
+  if(LIB.from==="cache") return "من آخر نسخة متزامنة على الجهاز";
+  return "النسخة المدمجة (من غير اتصال)";
+}
+
+async function loadLibrary(){
+  try{ const c = JSON.parse(localStorage.getItem(LIB_STORE)||"null");
+    if(c && Array.isArray(c.trims) && c.trims.length) LIB = Object.assign({}, c, {from:"cache"});
+  }catch(e){}
+  try{
+    const r1 = await fetch(LIB_URL, {cache:"no-cache"});
+    if(r1.ok){
+      const data = await r1.json();
+      if(data && Array.isArray(data.trims) && data.trims.length){
+        let meta = null;
+        try{ const r2 = await fetch(LIB_META_URL, {cache:"no-cache"}); if(r2.ok) meta = await r2.json(); }catch(e){}
+        LIB = {updated:data.updated||null, counts:data.counts||null, trims:data.trims, meta, from:"net"};
+        try{ localStorage.setItem(LIB_STORE, JSON.stringify(LIB)); }catch(e){}
+      }
+    }
+  }catch(e){ /* أوفلاين: نكمل بالكاش أو المدمج */ }
+  if(!LIB.trims.length){
+    LIB = {updated:null, counts:null, trims:seedData().map(c=>Object.assign({}, c, {key:libKeyOf(c)})), meta:null, from:"embedded"};
+  }
+  const res = mergeLibrary(LIB.trims);
+  save(); renderAll();
+  return res;
 }
 
 let saveTimer = null;
@@ -1283,12 +1351,24 @@ function renderFilters(){
   box.innerHTML = `<button class="chip ${UI.body==="all"?"on":""}" data-body="all">الكل (${DB.cars.length})</button>` +
     BODIES.filter(b=>counts[b[0]]).map(b=>`<button class="chip ${UI.body===b[0]?"on":""}" data-body="${b[0]}">${b[1]} (${counts[b[0]]})</button>`).join("");
   box.querySelectorAll("[data-body]").forEach(b=>b.onclick=()=>{ UI.body=b.dataset.body; renderGarage(); renderFilters(); });
+  /* فلتر السنة: بيظهر بس لما المكتبة فيها أكتر من سنة */
+  const ybox = $("#yearFilters");
+  if(ybox){
+    const yrs = Array.from(new Set(DB.cars.map(c=>c.year).filter(Boolean))).sort((a,b)=>b-a);
+    if(yrs.length<2){ ybox.innerHTML = ""; }
+    else {
+      ybox.innerHTML = `<button class="chip ${!UI.year?"on":""}" data-year="">كل السنوات</button>` +
+        yrs.map(y=>`<button class="chip ${UI.year===y?"on":""}" data-year="${y}">${y}</button>`).join("");
+      ybox.querySelectorAll("[data-year]").forEach(b=>b.onclick=()=>{ UI.year = b.dataset.year?Number(b.dataset.year):null; renderGarage(); renderFilters(); });
+    }
+  }
 }
 
 function renderGarage(){
   const q = UI.q.trim().toLowerCase();
   let cars = DB.cars.filter(c=>{
     if(UI.body!=="all" && c.body!==UI.body) return false;
+    if(UI.year && c.year!==UI.year) return false;
     if(!q) return true;
     return searchKeys(c).includes(q);
   });
@@ -1309,7 +1389,7 @@ function renderGarage(){
         <div style="min-width:0">
           <b>${esc(carName(f))} ${f.year?`<span class="muted">· ${f.year}</span>`:""}</b>
           <div class="meta"><span class="badge ${esc(f.body||"")}">${esc(BODY_LABEL[f.body]||"؟")}</span> · ${list.length} فئة</div>
-          <div class="meta" style="margin-top:3px"><span class="srcbadge">${esc(f.src.n)}</span>${list.some(x=>x.seed)?` <span class="srcbadge" style="background:#eef2f7;color:#475569">مثال من المكتبة</span>`:""}</div>
+          <div class="meta" style="margin-top:3px"><span class="srcbadge">${esc(f.src.n)}</span>${list.some(x=>x.seed)?` <span class="srcbadge" style="background:#eef2f7;color:#475569">من المكتبة</span>`:""}</div>
         </div>
       </div>
       ${list.map(c=>{
@@ -1360,22 +1440,58 @@ function toggleCompare(id){
 
 function openPicker(){
   const body = $("#modalBody");
-  $("#modalTitle").textContent = "اختار عربية للمقارنة (5 كحد أقصى)";
-  const rows = DB.cars.map(c=>{
-    const on = UI.selected.includes(c.id);
-    const ph = primaryPhoto(c);
-    return `<button class="pcard${on?" on":""}" data-pick="${c.id}">
-      <div class="ph" ${ph?`style="background-image:url('${ph}')"`:""}>${ph?"":CAR_SVG}</div>
-      <div class="bd"><b>${esc(carName(c))}</b><span>${esc(c.trim||"")}${c.year? " · "+c.year : ""}</span>
-      <span>${esc(BODY_LABEL[c.body]||"")} · مدخلة ${coverageOf(c).count} من ${GROUPS.length}</span></div>
-    </button>`;
-  }).join("");
-  body.innerHTML = `<button class="btn primary" id="pickAdd" style="width:100%;margin-bottom:10px;min-height:46px">+ أضف عربية جديدة</button>`
-    + (rows ? `<div class="pickgrid">${rows}</div>` : `<div class="empty">مفيش عربيات لسه. ابدأ بإضافة عربية.</div>`);
+  $("#modalTitle").textContent = "اكتب الموديل والسنة";
+  const yrs = Array.from(new Set(DB.cars.map(c=>c.year).filter(Boolean))).sort((a,b)=>b-a);
+  body.innerHTML = `
+    <div class="searchbox" style="margin-bottom:8px">
+      <input id="pickQ" type="search" placeholder="الموديل: كورولا · صني · MG5 · تيجو…" value="${esc(UI.pq||"")}">
+    </div>
+    ${yrs.length>1?`<div class="row" id="pickYears" style="margin-bottom:10px">`+
+      `<button class="chip ${!UI.pyear?"on":""}" data-py="">كل السنوات</button>`+
+      yrs.map(y=>`<button class="chip ${UI.pyear===y?"on":""}" data-py="${y}">${y}</button>`).join("")+`</div>`:""}
+    <div id="pickList"></div>
+    <button class="btn ghost" id="pickAdd" style="width:100%;margin-top:10px;min-height:46px">عربية مش في المكتبة؟ ضيفها بإيدك</button>`;
+  function draw(){
+    const q = (UI.pq||"").trim().toLowerCase();
+    let list = DB.cars.filter(c=>!UI.pyear || c.year===UI.pyear);
+    if(q) list = list.filter(c=>searchKeys(c).includes(q));
+    const box2 = $("#pickList");
+    if(!list.length){
+      const near = DB.cars.filter(c=>{
+        const k = searchKeys(c);
+        return q.split(/\s+/).filter(t=>t.length>=3).some(t=>k.includes(t.slice(0,3)));
+      }).slice(0,4);
+      box2.innerHTML = `<div class="empty" style="padding:14px 8px"><span class="big">🔍</span>
+        <b>«${esc(UI.pq||"")}» مش في المكتبة.</b>
+        <div class="tiny muted" style="margin-top:6px">المكتبة فيها ${LIB.counts&&LIB.counts.models?LIB.counts.models:new Set(DB.cars.map(c=>c.brand+"|"+c.model)).size} موديل و${DB.cars.length} فئة، وبتتحدّث من النت. مفيش مواصفات متخترعة: إما نلاقيها في المصدر أو تسجّلها بنفسك.</div>
+        ${near.length?`<div class="tiny" style="margin-top:8px">قريب منها: ${near.map(c=>`<button class="btn sm" data-pick="${c.id}" style="margin:3px">${esc(carName(c))} · ${esc(c.trim||"")}</button>`).join("")}</div>`:""}
+      </div>`;
+    } else {
+      box2.innerHTML = `<div class="pickgrid">` + list.map(c=>{
+        const on = UI.selected.includes(c.id);
+        const ph = primaryPhoto(c);
+        return `<button class="pcard${on?" on":""}" data-pick="${c.id}">
+          <div class="ph" ${ph?`style="background-image:url('${ph}')"`:""}>${ph?"":CAR_SVG}</div>
+          <div class="bd"><b>${esc(carName(c))}</b><span>${esc(c.trim||"")}${c.year? " · "+c.year : ""}</span>
+          <span>${esc(BODY_LABEL[c.body]||"")} · مدخلة ${coverageOf(c).count} من ${GROUPS.length}</span></div>
+        </button>`;
+      }).join("") + `</div>`;
+    }
+    box2.querySelectorAll("[data-pick]").forEach(b=>b.onclick=()=>{ toggleCompare(b.dataset.pick); draw(); foot(); });
+  }
+  function foot(){
+    $("#modalFoot").innerHTML = `<button class="btn primary" style="flex:1" id="pickDone">تم (${UI.selected.length} من 5)</button>`;
+    $("#pickDone").onclick = ()=>{ closeModal(); renderAll(); };
+  }
+  draw(); foot();
+  $("#pickQ").oninput = e=>{ UI.pq = e.target.value; draw(); };
+  const py = $("#pickYears");
+  if(py) py.querySelectorAll("[data-py]").forEach(b=>b.onclick=()=>{
+    UI.pyear = b.dataset.py?Number(b.dataset.py):null;
+    py.querySelectorAll("[data-py]").forEach(x=>x.classList.toggle("on", x===b));
+    draw();
+  });
   const pa = $("#pickAdd"); if(pa) pa.onclick = ()=>{ closeModal(); openEditor(null); };
-  body.querySelectorAll("[data-pick]").forEach(b=>b.onclick=()=>{ toggleCompare(b.dataset.pick); openPicker(); });
-  $("#modalFoot").innerHTML = `<button class="btn primary" style="flex:1" id="pickDone">تم (${UI.selected.length} من 5)</button>`;
-  $("#pickDone").onclick = ()=>{ closeModal(); renderAll(); };
   $("#modal").classList.add("on");
 }
 
@@ -1647,6 +1763,7 @@ function saveCar(){
     if(editing[k]!=null && (!isFinite(editing[k]) || editing[k]<=0)){ bad.push(k); editing[k]=null; }
   });
   editing = normalizeCar(editing);
+  editing.edited = true;   /* عربية المستخدم: تحديث المكتبة مش هيغطي على تعديلاته */
   const idx = DB.cars.findIndex(c=>c.id===editing.id);
   const isNew = idx<0;
   if(!isNew) DB.cars[idx] = editing;
@@ -1741,9 +1858,34 @@ function importData(txt){
 }
 
 /* ================= التشغيل ================= */
+function renderLibInfo(){
+  const line = $("#libLine");
+  const info = $("#libInfo");
+  const cnt = LIB.counts || {};
+  const models = cnt.models || new Set(DB.cars.map(c=>c.brand+"|"+c.model)).size;
+  const trims = DB.cars.length;
+  const when = LIB.updated ? fmtDate(LIB.updated) : null;
+  const srcTxt = libSourceLabel();
+  const lineTxt = when
+    ? `المكتبة: ${models} موديل · ${trims} فئة · آخر تحديث ${when}`
+    : `المكتبة: ${models} موديل · ${trims} فئة`;
+  if(line) line.textContent = lineTxt;
+  if(info){
+    const missing = (LIB.meta && Array.isArray(LIB.meta.missing)) ? LIB.meta.missing : [];
+    info.innerHTML = `
+      <div class="kv" style="margin-bottom:8px">
+        <span><b>${models}</b> موديل</span>
+        <span><b>${trims}</b> فئة</span>
+        <span>آخر تحديث: <b>${when||"—"}</b></span>
+      </div>
+      <p class="tiny muted" style="margin:0 0 6px">مصدر المكتبة: نفس الموقع اللي فاتح التطبيق (${esc(LIB_URL)}). التطبيق بيجيبها من النت أول ما تفتح، وبيحتفظ بنسخة على جهازك تشتغل أوفلاين. الحالة: ${esc(srcTxt)}.</p>
+      ${missing.length?`<p class="tiny muted" style="margin:0">حقول مش منشورة في المصادر وبتفضل «؟»: ${missing.map(esc).join(" · ")}</p>`:""}`;
+  }
+}
+
 function renderAll(){
   renderPicks(); renderCompare(); renderGarage(); renderFilters(); renderReport();
-  renderStorage(); renderSources();
+  renderStorage(); renderSources(); renderLibInfo();
   const md = $("#methodData");
   if(md){
     const sel = selectedCars();
@@ -1762,6 +1904,8 @@ function boot(){
   load();
   if(!window.matchMedia("(max-width:699px)").matches) UI.mode = "all";
   renderAll();
+  /* المكتبة من النت بعد أول رسم، عشان الصفحة تفتح فورًا حتى لو النت بطيء */
+  loadLibrary().catch(()=>{});
   $$(".tabbar button").forEach(b=>b.onclick=()=>setView(b.dataset.view));
   $$("#cmpMode button").forEach(b=>b.onclick=()=>{ UI.mode = b.dataset.mode; renderPicks(); renderCompare(); });
   $("#diffOnly").checked = UI.diffOnly;
@@ -1771,6 +1915,11 @@ function boot(){
   $("#q").oninput = e=>{ UI.q = e.target.value; renderGarage(); };
   $("#modalX").onclick = closeModal;
   $("#modal").onclick = e=>{ if(e.target.id==="modal") closeModal(); };
+  $("#btnLibNow").onclick = async ()=>{
+    toast("بجيب المكتبة من النت…");
+    try{ await loadLibrary(); toast("المكتبة اتحدّثت"); }
+    catch(e){ toast("مش قادر أجيب المكتبة دلوقتي"); }
+  };
   $("#btnPrint").onclick = ()=>{ setView("report"); setTimeout(()=>window.print(),150); };
   $("#btnPrint2").onclick = ()=>window.print();
   $("#btnPrintCmp").onclick = ()=>{ setView("compare"); setTimeout(()=>window.print(),150); };
@@ -1787,10 +1936,10 @@ function boot(){
   };
   $("#btnPasteImport").onclick = ()=>importData($("#pasteBox").value);
   $("#btnResetSeed").onclick = ()=>{
-    if(!confirm("ترجع لبيانات المصنع المدمجة؟ كل التعديلات والعربيات اللي ضفتها هتتمسح.")) return;
+    if(!confirm("ترجع لبيانات المكتبة المدمجة؟ كل التعديلات والعربيات اللي ضفتها هتتمسح.")) return;
     DB.cars = seedData();
     UI.selected = ["corolla-elegance","mg5-luxury","sunny-super"];
-    save(); renderAll(); toast("رجعت للبيانات المدمجة");
+    save(); renderAll(); mergeLibrary(LIB.trims); save(); renderAll(); toast("رجعت لبيانات المكتبة");
   };
   $("#btnWipe").onclick = ()=>{
     if(!confirm("تمسح كل حاجة؟ البيانات هتتشال من الجهاز نهائيًا.")) return;
@@ -1818,4 +1967,4 @@ boot();
 
 </script>
 </body>
-</html>
+  </html>
