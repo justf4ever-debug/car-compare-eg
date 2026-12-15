@@ -1068,7 +1068,8 @@ function renderCompare(){
   if(rankEl){
     const unv = cars.filter(c=>c.yearUnverified);
     rankEl.innerHTML = (cars.length>1 ? factsHTML(cars) : "") +
-      (unv.length ? `<div class="note" style="margin-bottom:10px">سنة الموديل مش متحققة من المصدر في: ${unv.map(c=>esc(carFull(c))).join(" · ")}. العربية معروضة زي ما هي، بس مش من نتايج المكتبة المتحققة.</div>` : "");
+      (unv.length ? `<div class="note" style="margin-bottom:10px">سنة الموديل مش متحققة من المصدر في: ${unv.map(c=>esc(carFull(c))).join(" · ")}. العربية معروضة زي ما هي، بس مش من نتايج المكتبة المتحققة.</div>` : "") +
+      (cars.filter(c=>c.valuesUnverified && !c.yearUnverified).length ? `<div class="note" style="margin-bottom:10px">مواصفات ${cars.filter(c=>c.valuesUnverified && !c.yearUnverified).map(c=>esc(carFull(c))).join(" · ")} متجمعة من صفحة الموديل، بس مش مربوطة بعمود الفئة نفسه على المصدر، فمش متحققة فئة بفئة.</div>` : "");
   }
   const sk = document.getElementById("symKey");
   if(sk) sk.innerHTML = `${MARK.yes} مذكور في المصدر · ${MARK.via} داخل بند أعلى · ${MARK.alias} الوكيل بيسيمه بكلام تاني · ${MARK.no} الفئة مفيهاش · ${MARK.unk} المصدر ما ذكرهوش`;
@@ -1954,6 +1955,7 @@ function renderLibInfo(){
       <p class="tiny muted" style="margin:0 0 6px">مصدر المكتبة: نفس الموقع اللي فاتح التطبيق (${esc(LIB_URL)}). التطبيق بيجيبها من النت أول ما تفتح، وبيحتفظ بنسخة على جهازك تشتغل أوفلاين. الحالة: ${esc(srcTxt)}.</p>
       <p class="tiny muted" style="margin:0 0 6px">السنوات المغطاة: ${(cnt.years||[]).join(" · ")||"—"}.${(cnt.years||[]).indexOf(2024)<0?" موديلات 2024 لسه مش في المكتبة.":""}</p>
       ${(()=>{const u=(lib||[]).filter(t=>t.yearUnverified).length; return u?`<p class="tiny muted" style="margin:0 0 6px">${u} فئة سنة موديلها مش متحققة من المصدر ومعلّمة كده، ومش بتظهر في نتايج البحث.</p>`:"";})()}
+      ${(()=>{const v=(lib||[]).filter(t=>t.valuesUnverified).length; return v?`<p class="tiny muted" style="margin:0 0 6px">${v} فئة مواصفاتها متجمعة من صفحة الموديل من غير ربط بعمود الفئة، ومعلّمة كده في المقارنة.</p>`:"";})()}
       ${missing.length?`<p class="tiny muted" style="margin:0">حقول مش منشورة في المصادر وبتفضل «؟»: ${missing.map(esc).join(" · ")}</p>`:""}`;
   }
 }
@@ -2051,4 +2053,4 @@ boot();
 
 </script>
 </body>
-</html>
+      </html>
